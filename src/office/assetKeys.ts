@@ -1,4 +1,6 @@
 // Adaptado de opensquad (MIT) — https://github.com/renatoasse/opensquad
+// scripts/gerar-sprites.mjs importa este arquivo direto pelo Node: mantenha só
+// TypeScript "apagável" (nada de enum, namespace ou import com alias @/).
 
 // Asset key constants for Phaser loader
 // All paths relative to /assets/ in public/
@@ -24,6 +26,9 @@ export function avatarKeys(name: CharacterName) {
     talk: `avatar_${name}_talk`,
     wave1: `avatar_${name}_wave1`,
     wave2: `avatar_${name}_wave2`,
+    // Corpo inteiro, para quando o especialista sai da mesa.
+    walk1: `avatar_${name}_walk1`,
+    walk2: `avatar_${name}_walk2`,
   };
 }
 
@@ -149,4 +154,44 @@ export const FURNITURE_PATHS: Record<string, string> = {
   [FURNITURE_KEYS.coffeepotRight]: 'assets/furniture/coffeepot_right.png',
   [FURNITURE_KEYS.blindsLargeWhite]: 'assets/furniture/blinds_large_closed_white.png',
   [FURNITURE_KEYS.treasurechestGold]: 'assets/furniture/treasurechest_closed_gold.png',
+};
+
+// --- CEO (no sofá da sala de estar) ---
+export const CEO_KEYS = {
+  talk: 'ceo_talk',
+  fala: 'ceo_fala',
+  think: 'ceo_think',
+} as const;
+
+export const CEO_PATHS: Record<string, string> = {
+  [CEO_KEYS.talk]: 'assets/avatars/Ceo_talk.png',
+  [CEO_KEYS.fala]: 'assets/avatars/Ceo_fala.png',
+  [CEO_KEYS.think]: 'assets/avatars/Ceo_think.png',
+};
+
+// --- Estações dos departamentos: um objeto por departamento, dois quadros de animação ---
+export const OBJETOS = [
+  'lupa', 'engrenagem', 'carimbo', 'caixas', 'kanban', 'grafico', 'antena',
+  'correio', 'cofre', 'arquivo', 'cavalete', 'servidor', 'bancada',
+] as const;
+
+export function estacaoKey(objeto: string, quadro: 'a' | 'b'): string {
+  return `est_${objeto}_${quadro}`;
+}
+
+export const ESTACAO_PATHS: Record<string, string> = Object.fromEntries(
+  OBJETOS.flatMap((o) => (['a', 'b'] as const).map((q) => [estacaoKey(o, q), `assets/estacoes/${o}_${q}.png`])),
+);
+
+// --- O que anda com os especialistas: a pasta do Banco de Dados e a lupa da análise ---
+export const OBJETO_KEYS = {
+  pasta: 'obj_pasta',
+  pastaAberta: 'obj_pasta_aberta',
+  lupa: 'obj_lupa',
+} as const;
+
+export const OBJETO_PATHS: Record<string, string> = {
+  [OBJETO_KEYS.pasta]: 'assets/objetos/pasta.png',
+  [OBJETO_KEYS.pastaAberta]: 'assets/objetos/pasta_aberta.png',
+  [OBJETO_KEYS.lupa]: 'assets/objetos/lupa.png',
 };

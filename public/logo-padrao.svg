@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="240" height="200">
+  <!-- Logo padrão do painel: vale para todo projeto sem logo próprio. -->
+  <defs>
+    <linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f7fd1"/>
+      <stop offset="1" stop-color="#3fa7a3"/>
+    </linearGradient>
+  </defs>
+  <rect x="68" y="8" width="104" height="104" rx="26" fill="url(#fundo)"/>
+  <rect x="68" y="8" width="104" height="104" rx="26" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="3"/>
+  <text x="120" y="79" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="46" fill="#ffffff">SAS</text>
+  <text x="120" y="152" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="27" letter-spacing="2" fill="#e9eef8">SMART ALL</text>
+  <text x="120" y="184" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="600" font-size="22" letter-spacing="5" fill="#9fb3d9">SOLUTIONS</text>
+</svg>

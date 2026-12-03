@@ -1,0 +1,40 @@
+/* Gráficos de página do Painel: os cartões, as colunas empilhadas e as barras
+   horizontais em SVG. Marcas finas, grade em traço fino, dica e tabela em todos. */
+
+.graficos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@container (min-width: 900px) { .graficos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.grafico-cartao {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--raio);
+}
+.grafico-cabeca { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.grafico-cabeca h3 { margin: 0; font-size: 13px; font-weight: 600; }
+/* A frase que resume o gráfico: texto corrido, na cor do texto, nunca na cor da série. */
+.grafico-frase { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text); }
+.grafico-cartao .mini-grafico { margin: 0; }
+
+.legenda-grafico { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--muted); }
+.legenda-grafico > span { display: inline-flex; align-items: center; gap: 5px; }
+
+.grafico-colunas, .barras-h { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.gc-caixa, .bh-caixa { position: relative; width: 100%; }
+.gc-caixa svg, .bh-caixa svg { display: block; overflow: visible; outline: none; touch-action: none; }
+.gc-caixa svg:focus-visible, .bh-caixa svg:focus-visible { outline: 1px solid var(--busy); outline-offset: 2px; border-radius: 4px; }
+.gc-caixa .grade, .bh-caixa .grade { stroke: var(--line); stroke-width: 1; }
+.gc-caixa .eixo, .bh-caixa .eixo { stroke: var(--eixo); stroke-width: 1; }
+.gc-caixa text, .bh-caixa text { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.gc-caixa .rotulo-y { text-anchor: end; }
+.gc-caixa .rotulo-x { text-anchor: middle; }
+/* A fatia sob o ponteiro clareia de leve: o leitor vê o gráfico responder. */
+.gc-realce { fill: var(--text); fill-opacity: .06; }
+
+.bh-caixa .bh-nome { text-anchor: end; fill: var(--text); font-size: 12px; }
+.bh-caixa .bh-valor { fill: var(--text); font-size: 11px; }
+.bh-caixa .bh-vazio { stroke: var(--line); stroke-width: 1; }
+.bh-realce { fill: var(--text); fill-opacity: .05; }
+
+/* Linhas da dica com uma série por linha: o valor primeiro, a chave de cor curta ao lado. */
+.grafico-dica .dica-serie { display: flex; align-items: center; gap: 6px; }
+.grafico-dica .dica-serie i { width: 10px; height: 2px; margin: 0; }
+.grafico-dica .dica-serie b { color: var(--text); font-variant-numeric: tabular-nums; }

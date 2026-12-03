@@ -1,17 +1,23 @@
 // Adaptado de opensquad (MIT) — https://github.com/renatoasse/opensquad
-// Mudanças: renderiza o time de programação (orquestrador/arquiteto/dev/qa),
-// atualiza sprites no lugar de recriar a cena a cada snapshot, e o avatar
-// de cada papel é estável entre atualizações.
+// Mudanças: renderiza o time de programação (orquestrador/arquiteto/dev/qa), atualiza
+// sprites no lugar de recriar a cena a cada snapshot, avatar estável por papel, sala que
+// se arranja pela largura do palco, estações dos departamentos e o CEO no sofá.
 import Phaser from 'phaser'
 import {
   CHARACTER_NAMES, MALE_CHARACTERS, FEMALE_CHARACTERS, avatarKeys, avatarPath,
-  DESK_PATHS, FURNITURE_PATHS, type CharacterName,
+  DESK_PATHS, FURNITURE_PATHS, CEO_PATHS, ESTACAO_PATHS, OBJETO_PATHS, type CharacterName,
 } from './assetKeys'
-import { CELL_W, CELL_H, MARGIN, WALL_H } from './palette'
 import { RoomBuilder } from './RoomBuilder'
-import { AgentSprite } from './AgentSprite'
+import { AgentSprite, type Mundo } from './AgentSprite'
+import { Estacao } from './Estacao'
+import { Ceo, type Equipe, type Pergunta } from './Ceo'
+import { arranjar, posicaoEstacao, posicaoMesa, RESPIRO, type Arranjo } from './layout'
 import type { OfficeAgent } from '@/types/state'
-import { bus } from './bus'
+import { bus, type Quadro } from './bus'
+
+const ZOOM_MAX = 2
+const ESPERA_ENTRE_RESPOSTAS_MS = 350
+const POSES = ['blink', 'talk', 'wave1', 'wave2', 'walk1', 'walk2'] as const
 
 /** Escritório vazio — o que aparece antes de qualquer demanda. */
 const TIME_PARADO: OfficeAgent[] = [
@@ -20,6 +26,8 @@ const TIME_PARADO: OfficeAgent[] = [
   { id: 'dev', role: 'dev', name: 'Dev', status: 'idle', gender: 'male', desk: { col: 1, row: 2 } },
   { id: 'qa', role: 'qa', name: 'QA', status: 'idle', gender: 'female', desk: { col: 2, row: 2 } },
 ]
+
+const QUADRO_VAZIO: Quadro = { agents: null, logo: null, departamentos: [], tarefas: [], ceo: { nome: 'CEO', ideias: [] } }
 
 /** Avatar fixo por papel — o mesmo bonequino sempre no mesmo cargo. */
 function assignCharacters(agents: OfficeAgent[]): Map<string, CharacterName> {
@@ -34,10 +42,43 @@ function assignCharacters(agents: OfficeAgent[]): Map<string, CharacterName> {
 
 export class OfficeScene extends Phaser.Scene {
   private sprites = new Map<string, AgentSprite>()
+  private estacoes = new Map<string, Estacao>()
+  private ceo?: Ceo
   private roomBuilder!: RoomBuilder
-  /** Assinatura do elenco atual — só reconstrói a sala quando ela muda. */
+  /** Assinatura do elenco e do arranjo atuais — só reconstrói a sala quando ela muda. */
   private layoutKey = ''
   private desassinar?: () => void
+  private arranjo?: Arranjo
+  private quadro: Quadro = QUADRO_VAZIO
+  private current: OfficeAgent[] = []
+  private logoUrl: string | null = null
+  private quadroLogo?: Phaser.GameObjects.Container
+  private logosCarregando = new Set<string>()
+  /** Falso depois que a cena cai — o logo pode terminar de carregar depois disso. */
+  private viva = true
+  /** Até quando vale o "mais rápido" que o CEO pediu. */
+  private turboAte = 0
+
+  /** O que os especialistas consultam da sala. */
+  private readonly mundo: Mundo = {
+    estacao: (chave) => this.estacoes.get(chave)?.frente ?? null,
+    arquivo: () => {
+      const e = this.estacoes.get('banco') ?? [...this.estacoes.values()].find((x) => x.objeto === 'arquivo')
+      return e ? { ...e.frente, chave: e.chave } : null
+    },
+    corDe: (chave) => (chave ? this.estacoes.get(chave)?.cor ?? null : null),
+    ritmo: () => (this.time.now < this.turboAte ? 2 : 1),
+    acender: (chave, ms) => this.estacoes.get(chave)?.ativar(ms),
+    aoTerminar: (nome) => this.ceo?.parabenizar(nome),
+  }
+
+  /** O que o CEO consulta do time. */
+  private readonly equipe: Equipe = {
+    responder: (pergunta) => this.responder(pergunta),
+    acelerar: (ms) => this.acelerar(ms),
+    pendencias: () => this.quadro.tarefas.filter((t) => t.status !== 'completed').map((t) => t.subject),
+    ideias: () => this.quadro.ceo.ideias,
+  }
 
   constructor() { super({ key: 'OfficeScene' }) }
 
@@ -46,16 +87,14 @@ export class OfficeScene extends Phaser.Scene {
     for (const [key, p] of Object.entries(FURNITURE_PATHS)) this.load.image(key, p)
     for (const name of CHARACTER_NAMES) {
       const k = avatarKeys(name)
-      this.load.image(k.blink, avatarPath(name, 'blink'))
-      this.load.image(k.talk, avatarPath(name, 'talk'))
-      this.load.image(k.wave1, avatarPath(name, 'wave1'))
-      this.load.image(k.wave2, avatarPath(name, 'wave2'))
+      for (const pose of POSES) this.load.image(k[pose], avatarPath(name, pose))
     }
+    for (const [key, p] of Object.entries({ ...CEO_PATHS, ...ESTACAO_PATHS, ...OBJETO_PATHS })) this.load.image(key, p)
     this.load.on('progress', (v: number) => bus.carregando(false, v))
     this.load.on('loaderror', (file: Phaser.Loader.File) => {
       console.error(
         `[agent-office] asset faltando: ${file.url}\n` +
-        'Rode `npm run setup:assets` — os sprites não são versionados.',
+        'Rode `npm run gerar:sprites` (ou `npm run setup:assets`) — os sprites não são versionados.',
       )
     })
   }
@@ -69,10 +108,26 @@ export class OfficeScene extends Phaser.Scene {
     bus.carregando(true, 1)
     this.roomBuilder = new RoomBuilder(this)
     this.render(TIME_PARADO)
-    this.desassinar = bus.assinar((agents) => {
-      this.render(agents?.length ? agents : TIME_PARADO)
+    this.desassinar = bus.assinar((q) => {
+      this.quadro = q
+      const trocouLogo = q.logo !== this.logoUrl
+      this.logoUrl = q.logo
+      const reconstruiu = this.render(q.agents?.length ? q.agents : TIME_PARADO)
+      if (trocouLogo && !reconstruiu) this.colocarLogo()
     })
-    this.events.once('shutdown', () => this.desassinar?.())
+    const encerrar = () => {
+      this.viva = false
+      this.desassinar?.()
+    }
+    this.events.once('shutdown', encerrar)
+    this.events.once('destroy', encerrar)
+    // A área do palco muda (janela maximizada, DevTools, painel lateral): reenquadra,
+    // e refaz a sala se outro arranjo couber melhor.
+    const aoRedimensionar = () => {
+      if (this.viva && !this.render(this.current)) this.enquadrar()
+    }
+    this.scale.on('resize', aoRedimensionar)
+    this.events.once('shutdown', () => this.scale.off('resize', aoRedimensionar))
     // Redesenha o tempo decorrido mesmo sem snapshot novo.
     this.time.addEvent({ delay: 1000, loop: true, callback: () => this.refreshTimers() })
   }
@@ -84,45 +139,122 @@ export class OfficeScene extends Phaser.Scene {
     }
   }
 
-  private current: OfficeAgent[] = []
-
-  private render(agents: OfficeAgent[]): void {
+  /**
+   * Monta a sala: mesas em cima, estações dos departamentos no meio, sala de estar
+   * com o CEO embaixo. As mesas seguem a ordem do elenco — o `desk` que vem do
+   * watcher não manda mais na posição. Devolve true quando reconstruiu tudo.
+   */
+  private render(agents: OfficeAgent[]): boolean {
     this.current = agents
-    const key = agents.map((a) => a.id).join('|')
+    const deps = this.quadro.departamentos
+    const arranjo = arranjar(agents.length, deps.length, this.scale.width, this.scale.height)
+    const key = [
+      arranjo.colunas, arranjo.estacoesPorFileira, this.quadro.ceo.nome,
+      deps.map((d) => `${d.chave}/${d.objeto}/${d.cor}`).join(','),
+      agents.map((a) => a.id).join('|'),
+    ].join(':')
 
-    // Mesmo elenco: só atualiza os sprites, sem piscar a tela.
+    // Mesmo elenco e mesmo arranjo: só atualiza os sprites, sem piscar a tela.
     if (key === this.layoutKey && this.sprites.size) {
       for (const a of agents) this.sprites.get(a.id)?.update(a)
-      return
+      return false
     }
     this.layoutKey = key
+    this.arranjo = arranjo
+    this.desmontar()
 
-    let maxCol = 0, maxRow = 0
-    for (const a of agents) {
-      maxCol = Math.max(maxCol, a.desk.col)
-      maxRow = Math.max(maxRow, a.desk.row)
-    }
-
-    const cellW = CELL_W + 96
-    const cellH = CELL_H + 90
-    const roomW = Math.max(maxCol * cellW + MARGIN * 2, 580)
-    const roomH = maxRow * cellH + MARGIN * 2 + WALL_H + CELL_H + 48
-
-    for (const s of this.sprites.values()) s.destroy()
-    this.sprites.clear()
-    this.children.removeAll(true)
-
-    this.roomBuilder.build(roomW, roomH)
-
+    this.roomBuilder.build(arranjo.roomW, arranjo.roomH)
+    this.colocarLogo()
+    deps.forEach((d, k) => {
+      const p = posicaoEstacao(arranjo, k, deps.length)
+      this.estacoes.set(d.chave, new Estacao(this, p.x, p.y, d, this.mundo.ritmo))
+    })
     const chars = assignCharacters(agents)
     agents.forEach((a, i) => {
-      const x = (a.desk.col - 1) * cellW + MARGIN + cellW / 2
-      const y = (a.desk.row - 1) * cellH + MARGIN + WALL_H + cellH / 2
-      this.sprites.set(a.id, new AgentSprite(this, x, y, chars.get(a.id)!, i % 2 === 0 ? 'black' : 'white', a))
+      const p = posicaoMesa(arranjo, i)
+      this.sprites.set(a.id, new AgentSprite(this, p.x, p.y, chars.get(a.id)!, i % 2 === 0 ? 'black' : 'white', a, this.mundo))
     })
+    const assento = this.roomBuilder.assentoDoSofa(arranjo.roomW, arranjo.roomH)
+    this.ceo = new Ceo(this, assento.x, assento.y, this.quadro.ceo.nome, this.equipe)
 
+    this.enquadrar()
+    return true
+  }
+
+  private desmontar(): void {
+    for (const s of this.sprites.values()) s.destroy()
+    this.sprites.clear()
+    for (const e of this.estacoes.values()) e.destroy()
+    this.estacoes.clear()
+    this.ceo?.destroy()
+    this.ceo = undefined
+    this.children.removeAll(true)
+  }
+
+  /** Cada especialista responde em sequência; devolve quantos estão trabalhando. */
+  private responder(pergunta: Pergunta): number {
+    let trabalhando = 0
+    let atraso = 0
+    for (const s of this.sprites.values()) {
+      if (s.estaTrabalhando()) trabalhando++
+      this.time.delayedCall(atraso, () => s.responder(pergunta))
+      atraso += ESPERA_ENTRE_RESPOSTAS_MS
+    }
+    return trabalhando
+  }
+
+  /** "Mais rápido": animações em dobro por `ms`. É teatro — o Claude não acelera. */
+  private acelerar(ms: number): void {
+    this.turboAte = this.time.now + ms
+    for (const s of this.sprites.values()) s.ritmoMudou()
+    this.time.delayedCall(ms + 50, () => {
+      for (const s of this.sprites.values()) s.ritmoMudou()
+    })
+  }
+
+  /** Câmera do tamanho do palco, com a sala inteira à vista e centralizada. */
+  private enquadrar(): void {
+    if (!this.arranjo) return
+    const { roomW, roomH } = this.arranjo
+    const { width, height } = this.scale
     const cam = this.cameras.main
-    cam.setZoom(Math.min(cam.width / (roomW + 32), cam.height / (roomH + 32), 2))
+    cam.setSize(width, height)
+    cam.setZoom(Math.min(width / (roomW + RESPIRO), height / (roomH + RESPIRO), ZOOM_MAX))
     cam.centerOn(roomW / 2, roomH / 2)
+  }
+
+  /**
+   * Quadro com o logo do projeto na parede. A imagem vem do watcher e não é pixel art,
+   * então carrega fora do loader (que acenderia a barra de "montando o escritório")
+   * e com filtro linear para não serrilhar na redução.
+   */
+  private colocarLogo(): void {
+    this.quadroLogo?.destroy()
+    this.quadroLogo = undefined
+    const url = this.logoUrl
+    if (!url || !this.arranjo) return
+
+    const chave = `logo:${url}`
+    if (this.textures.exists(chave)) {
+      this.quadroLogo = this.roomBuilder.placeLogo(this.arranjo.roomW, chave)
+      return
+    }
+    if (this.logosCarregando.has(url)) return // o onload abaixo coloca quando chegar
+    this.logosCarregando.add(url)
+    const img = new Image()
+    img.onload = () => {
+      this.logosCarregando.delete(url)
+      if (!this.viva) return
+      if (!this.textures.exists(chave)) {
+        this.textures.addImage(chave, img)
+        this.textures.get(chave).setFilter(Phaser.Textures.FilterMode.LINEAR)
+      }
+      if (this.logoUrl === url) this.colocarLogo()
+    }
+    img.onerror = () => {
+      this.logosCarregando.delete(url)
+      console.warn(`[agent-office] logo do projeto não carregou: ${url}`)
+    }
+    img.src = url
   }
 }

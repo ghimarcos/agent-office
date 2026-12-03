@@ -6,7 +6,10 @@
  *   1. `claude agents --json --all`                          → sessões vivas
  *   2. projects/<slug>/<sessionId>/subagents/*.meta.json      → papel de cada especialista
  *      + o .jsonl irmão                                      → o que ele está fazendo agora
- *   3. tasks/<sessionId>/*.json                               → lista de tarefas da demanda
+ *   3. tasks/<sessionId>/*.json, ou o TodoWrite do transcript → lista de tarefas (tarefas.ts)
+ *
+ * E o consumo de tokens de todas as transcrições, num índice incremental (uso.ts),
+ * que vai numa mensagem própria, `USO`.
  */
 import type { Plugin, ViteDevServer } from 'vite'
 import { WebSocketServer, WebSocket } from 'ws'
@@ -16,7 +19,16 @@ import path from 'node:path'
 import os from 'node:os'
 import net from 'node:net'
 import readline from 'node:readline'
-import type { OfficeAgent, OfficeState, OfficeTask, OfficeService, AgentStatus, EntradaTranscript } from '../types/state'
+import type { OfficeAgent, OfficeState, OfficeService, AgentStatus, EntradaTranscript, AcaoAgente } from '../types/state'
+import { classificar, departamentosDo, publico, type DepartamentoConfig } from './departamentos'
+import { acharLogo, TIPOS_IMAGEM } from './logo'
+import { lerTarefas } from './tarefas'
+import { iniciarIndiceUso, resumoUso } from './uso'
+import { describeTool, type UsoFerramenta } from './ferramentas'
+import {
+  MAX_POR_AGENTE, acoesDoTranscript, agregarArquivos, arquivosAtivos, encerrarVolta, iniciarVolta, juntarAcoes,
+  type FonteAcoes,
+} from './acoes'
 
 const CLAUDE_HOME = path.join(os.homedir(), '.claude')
 const POLL_MS = 1500
@@ -60,30 +72,8 @@ async function tailJsonl(file: string): Promise<any[]> {
   }
 }
 
-/** Resume o que a ferramenta está fazendo, em uma linha legível. */
-function describeTool(name: string, input: any): { tool: string; detail: string } {
-  const base = (p?: string) => (p ? path.basename(p) : '')
-  if (name === 'Read' || name === 'Edit' || name === 'Write') {
-    return { tool: name, detail: base(input?.file_path) }
-  }
-  if (name === 'Bash') {
-    const d = input?.description || String(input?.command || '').slice(0, 32)
-    return { tool: 'Bash', detail: d }
-  }
-  if (name === 'Grep' || name === 'Glob') {
-    return { tool: name, detail: String(input?.pattern || '').slice(0, 32) }
-  }
-  if (name === 'Agent') {
-    return { tool: 'Delega', detail: String(input?.subagent_type || '') }
-  }
-  if (name.startsWith('mcp__claude-in-chrome__')) {
-    return { tool: 'Chrome', detail: name.replace('mcp__claude-in-chrome__', '') }
-  }
-  return { tool: name, detail: '' }
-}
-
 /** Última chamada de ferramenta encontrada no transcript. */
-function lastToolUse(lines: any[]): { tool: string; detail: string; at: string } | null {
+function lastToolUse(lines: any[]): (UsoFerramenta & { at: string }) | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const j = lines[i]
     if (j?.type !== 'assistant') continue
@@ -91,10 +81,7 @@ function lastToolUse(lines: any[]): { tool: string; detail: string; at: string }
     if (!Array.isArray(content)) continue
     for (let k = content.length - 1; k >= 0; k--) {
       const c = content[k]
-      if (c?.type === 'tool_use') {
-        const { tool, detail } = describeTool(c.name, c.input)
-        return { tool, detail, at: j.timestamp }
-      }
+      if (c?.type === 'tool_use') return { ...describeTool(c.name, c.input), at: j.timestamp }
     }
   }
   return null
@@ -128,26 +115,27 @@ async function findProjectDir(sessionId: string): Promise<string | null> {
   return null
 }
 
-async function readTasks(sessionId: string): Promise<OfficeTask[]> {
-  const dir = path.join(CLAUDE_HOME, 'tasks', sessionId)
-  let files: string[]
-  try { files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.json')) } catch { return [] }
-  const tasks: OfficeTask[] = []
-  for (const f of files.sort((a, b) => parseInt(a) - parseInt(b))) {
-    try {
-      const j = JSON.parse(await fsp.readFile(path.join(dir, f), 'utf8'))
-      tasks.push({ id: j.id, subject: j.subject, status: j.status })
-    } catch { /* arquivo em escrita — ignora nesta volta */ }
-  }
-  return tasks
+interface Subagentes {
+  /** papel → o especialista mais recente daquele papel, com as ações de todas as vezes que foi chamado. */
+  agentes: Map<string, OfficeAgent>
+  /** As ações de cada transcrição de subagent — a origem do mapa de arquivos. */
+  fontes: FonteAcoes[]
 }
 
-/** Lê os subagents desta sessão: papel, o que faz agora, há quanto tempo. */
-async function readSubagents(projDir: string, sessionId: string): Promise<Map<string, OfficeAgent>> {
+/** Lê os subagents desta sessão: papel, o que faz agora, há quanto tempo e o que já fez. */
+async function readSubagents(
+  projDir: string,
+  sessionId: string,
+  cwd: string,
+  departamentoDe: (alvo?: string) => string | null,
+): Promise<Subagentes> {
   const out = new Map<string, OfficeAgent>()
+  const fontes: FonteAcoes[] = []
+  const acoesPorPapel = new Map<string, AcaoAgente[][]>()
+  const idsPorPapel = new Map<string, string[]>()
   const dir = path.join(projDir, sessionId, 'subagents')
   let files: string[]
-  try { files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.meta.json')) } catch { return out }
+  try { files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.meta.json')) } catch { return { agentes: out, fontes } }
 
   for (const metaFile of files) {
     let meta: any
@@ -162,6 +150,13 @@ async function readSubagents(projDir: string, sessionId: string): Promise<Map<st
     const lines = await tailJsonl(jsonl)
     const last = lastToolUse(lines)
     const fresh = Date.now() - mtime < ACTIVE_MS
+
+    // As ações contam mesmo quando esta não é a chamada mais recente do papel.
+    const acoes = acoesDoTranscript(jsonl, lines, cwd, departamentoDe)
+    const agentId = metaFile.replace('agent-', '').replace('.meta.json', '')
+    fontes.push({ agente: role, acoes })
+    acoesPorPapel.set(role, [...(acoesPorPapel.get(role) ?? []), acoes])
+    idsPorPapel.set(role, [...(idsPorPapel.get(role) ?? []), agentId])
 
     let status: AgentStatus = 'idle'
     if (fresh) status = 'working'
@@ -179,21 +174,76 @@ async function readSubagents(projDir: string, sessionId: string): Promise<Map<st
       desk: { col: 1, row: 1 },
       tool: last?.tool,
       detail: last?.detail,
+      acao: last?.acao,
+      departamento: departamentoDe(last?.alvo),
       since: last?.at ?? new Date(mtime).toISOString(),
       description: meta.description,
-      agentId: metaFile.replace('agent-', '').replace('.meta.json', ''),
+      agentId,
     })
   }
-  return out
+  const agentes = new Map([...out].map(([role, a]) => [role, {
+    ...a, acoes: juntarAcoes(acoesPorPapel.get(role) ?? []), agentIds: idsPorPapel.get(role) ?? [],
+  }]))
+  return { agentes, fontes }
 }
 
 
 // ------------------------------------------------------------------ serviços
 
 const REGISTRO = path.join(CLAUDE_HOME, 'projetos.json')
+/**
+ * Rota que entrega o logo de um projeto — o navegador não lê o disco. A chave é o
+ * projeto do registro, ou `~<sessão>` para o logo achado sozinho na pasta da sessão.
+ */
+const ROTA_LOGO = '/projeto-logo/'
+const PREFIXO_SESSAO = '~'
 
 function expandirTil(p: string): string {
   return p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p
+}
+
+/** O registro como objeto; qualquer outra coisa (arquivo ausente, `null`, lista) vira vazio. */
+async function lerRegistro(): Promise<Record<string, any>> {
+  try {
+    const j = JSON.parse(await fsp.readFile(REGISTRO, 'utf8'))
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Arquivo do logo de um projeto, se o registro tiver um.
+ * Só sai daqui o que a pessoa listou em projetos.json: a requisição escolhe o
+ * projeto, nunca o caminho.
+ */
+function caminhoDoLogo(registro: Record<string, any>, chave: string): string | null {
+  if (chave.startsWith('_') || !Object.hasOwn(registro, chave)) return null
+  const logo = registro[chave]?.logo
+  if (typeof logo !== 'string') return null
+  const arquivo = expandirTil(logo)
+  return TIPOS_IMAGEM[path.extname(arquivo).toLowerCase()] && fs.existsSync(arquivo) ? arquivo : null
+}
+
+/** URL de um arquivo de logo com a data dele: trocar a imagem muda a URL e fura o cache. */
+async function versionar(chave: string, arquivo: string | null): Promise<string | null> {
+  if (!arquivo) return null
+  try {
+    const { mtimeMs } = await fsp.stat(arquivo)
+    return `${ROTA_LOGO}${encodeURIComponent(chave)}?v=${Math.round(mtimeMs)}`
+  } catch {
+    return null
+  }
+}
+
+function urlDoLogo(registro: Record<string, any>, chave: string): Promise<string | null> {
+  return versionar(chave, caminhoDoLogo(registro, chave))
+}
+
+/** Logo achado na pasta de uma sessão viva — a requisição escolhe a sessão, nunca o caminho. */
+async function logoDaSessao(sessionId: string): Promise<string | null> {
+  const sessao = (await lerSessoes()).find((s) => s.sessionId === sessionId)
+  return typeof sessao?.cwd === 'string' ? acharLogo(sessao.cwd) : null
 }
 
 /** Porta escutando em localhost? */
@@ -208,22 +258,37 @@ function portaNoAr(port: number): Promise<boolean> {
   })
 }
 
-/** Acha o projeto do registro que contém este cwd e confere as portas dele. */
-async function lerServicos(cwd: string): Promise<OfficeService[]> {
-  let registro: any
-  try { registro = JSON.parse(await fsp.readFile(REGISTRO, 'utf8')) } catch { return [] }
+interface Projeto {
+  servicos: OfficeService[]
+  logo: string | null
+  departamentos: DepartamentoConfig[]
+  ideias: string[]
+}
 
+/** Só as strings não vazias de uma lista do registro. */
+function textos(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : []
+}
+
+/** Acha o projeto do registro que contém este cwd: portas, logo, departamentos e ideias do CEO. */
+async function lerProjeto(registro: Record<string, any>, cwd: string): Promise<Projeto> {
   for (const [chave, proj] of Object.entries<any>(registro)) {
     if (chave.startsWith('_') || !Array.isArray(proj?.servicos)) continue
-    const pertence = proj.servicos.some((sv: any) => expandirTil(sv.dir) === cwd)
+    const pertence = proj.servicos.some((sv: any) => typeof sv?.dir === 'string' && expandirTil(sv.dir) === cwd)
     if (!pertence) continue
-    return Promise.all(
+    const servicos = await Promise.all(
       proj.servicos
         .filter((sv: any) => typeof sv.porta === 'number')
         .map(async (sv: any) => ({ label: sv.label, port: sv.porta, up: await portaNoAr(sv.porta) })),
     )
+    return {
+      servicos,
+      logo: await urlDoLogo(registro, chave),
+      departamentos: departamentosDo(proj),
+      ideias: textos(proj.ideias),
+    }
   }
-  return []
+  return { servicos: [], logo: null, departamentos: departamentosDo(null), ideias: [] }
 }
 
 
@@ -255,25 +320,36 @@ async function lerSessoes(): Promise<any[]> {
 // ------------------------------------------------------------------ snapshot
 
 async function buildSnapshot(): Promise<OfficeState[]> {
+  iniciarVolta()
   const live = await lerSessoes()
   const states: OfficeState[] = []
+  const registro = await lerRegistro()
+  const nomeCeo = textos([registro._ceo?.nome])[0]?.trim() ?? 'CEO'
 
   for (const s of live) {
+    const projeto = await lerProjeto(registro, s.cwd || '')
+    const departamentoDe = (alvo?: string) => classificar(alvo, s.cwd || '', projeto.departamentos)
     const projDir = await findProjectDir(s.sessionId)
     const mainFile = projDir ? path.join(projDir, `${s.sessionId}.jsonl`) : null
 
     let branch: string | null = null
-    let mainTool: { tool: string; detail: string; at: string } | null = null
+    let mainTool: ReturnType<typeof lastToolUse> = null
     let mainFresh = false
+    let lines: any[] = []
+    let acoesPrincipais: AcaoAgente[] = []
     if (mainFile) {
-      const lines = await tailJsonl(mainFile)
+      lines = await tailJsonl(mainFile)
       const b = lines.findLast((l: any) => l.gitBranch)?.gitBranch
       branch = b && b !== 'HEAD' ? b : null
       mainTool = lastToolUse(lines)
+      acoesPrincipais = acoesDoTranscript(mainFile, lines, s.cwd || '', departamentoDe)
       try { mainFresh = Date.now() - (await fsp.stat(mainFile)).mtimeMs < ACTIVE_MS } catch {}
     }
 
-    const subs = projDir ? await readSubagents(projDir, s.sessionId) : new Map<string, OfficeAgent>()
+    const lidos: Subagentes = projDir
+      ? await readSubagents(projDir, s.sessionId, s.cwd || '', departamentoDe)
+      : { agentes: new Map(), fontes: [] }
+    const subs = lidos.agentes
 
     // Sessão headless (as do painel) NÃO escreve `status` no arquivo de sessão —
     // só as interativas escrevem. Confiar nesse campo deixava o Orquestrador
@@ -288,12 +364,14 @@ async function buildSnapshot(): Promise<OfficeState[]> {
           id: r.role, role: r.role, name: r.name, gender: r.gender, desk,
           status: (mainFresh ? 'working' : busy ? 'checkpoint' : 'idle') as AgentStatus,
           tool: mainTool?.tool, detail: mainTool?.detail, since: mainTool?.at,
+          acao: mainTool?.acao, departamento: departamentoDe(mainTool?.alvo),
+          acoes: acoesPrincipais.slice(-MAX_POR_AGENTE),
         }
       }
       const found = subs.get(r.role)
       return found
         ? { ...found, name: r.name, gender: r.gender, desk }
-        : { id: r.role, role: r.role, name: r.name, gender: r.gender, desk, status: 'idle' as AgentStatus }
+        : { id: r.role, role: r.role, name: r.name, gender: r.gender, desk, status: 'idle' as AgentStatus, acoes: [] }
     })
 
     // Especialistas fora do time padrão (Explore, general-purpose...) entram depois.
@@ -309,6 +387,8 @@ async function buildSnapshot(): Promise<OfficeState[]> {
       extra++
     }
 
+    const { tarefas, desde } = await lerTarefas(s.sessionId, lines)
+
     states.push({
       sessionId: s.sessionId,
       project: path.basename(s.cwd || ''),
@@ -316,11 +396,19 @@ async function buildSnapshot(): Promise<OfficeState[]> {
       branch,
       status: busy ? 'running' : 'idle',
       agents,
-      tasks: await readTasks(s.sessionId),
-      services: await lerServicos(s.cwd || ''),
+      tasks: tarefas,
+      tarefasDesde: desde,
+      services: projeto.servicos,
+      // Sem logo no registro, vale o que estiver na pasta do projeto.
+      logo: projeto.logo ?? await versionar(PREFIXO_SESSAO + s.sessionId, await acharLogo(s.cwd || '')),
+      departamentos: projeto.departamentos.map(publico),
+      ceo: { nome: nomeCeo, ideias: projeto.ideias },
+      arquivos: agregarArquivos([{ agente: 'orquestrador', acoes: acoesPrincipais }, ...lidos.fontes]),
+      ativos: arquivosAtivos(agents),
       updatedAt: new Date().toISOString(),
     })
   }
+  encerrarVolta()
   return states
 }
 
@@ -423,11 +511,35 @@ export function claudeWatcher(): Plugin {
   let wss: WebSocketServer | undefined
   let timer: NodeJS.Timeout | undefined
   let lastJson = ''
+  /** Sessões do último snapshot — o consumo delas vai no `USO`. */
+  let idsVivos: string[] = []
 
   return {
     name: 'claude-watcher',
     configureServer(server: ViteDevServer) {
       wss = new WebSocketServer({ noServer: true })
+
+      server.middlewares.use(ROTA_LOGO, async (req, res) => {
+        const naoAchou = () => {
+          res.statusCode = 404
+          res.end()
+        }
+        try {
+          const chave = decodeURIComponent((req.url ?? '').slice(1).split('?')[0])
+          const arquivo = chave.startsWith(PREFIXO_SESSAO)
+            ? await logoDaSessao(chave.slice(PREFIXO_SESSAO.length))
+            : caminhoDoLogo(await lerRegistro(), chave)
+          if (!arquivo) return naoAchou()
+          res.setHeader('Content-Type', TIPOS_IMAGEM[path.extname(arquivo).toLowerCase()])
+          res.setHeader('Cache-Control', 'no-cache')
+          const leitura = fs.createReadStream(arquivo)
+          leitura.on('error', () => (res.headersSent ? res.destroy() : naoAchou()))
+          res.on('close', () => leitura.destroy())
+          leitura.pipe(res)
+        } catch {
+          naoAchou() // URL com escape inválido
+        }
+      })
 
       server.httpServer?.on('upgrade', (req, socket, head) => {
         if (!req.url?.startsWith('/ws')) return
@@ -440,8 +552,11 @@ export function claudeWatcher(): Plugin {
         }
       }
 
+      const mensagemUso = () => JSON.stringify({ type: 'USO', uso: resumoUso(idsVivos) })
+
       wss.on('connection', (ws) => {
         if (lastJson) ws.send(lastJson)
+        ws.send(mensagemUso())
 
         ws.on('message', async (raw) => {
           let msg: any
@@ -453,19 +568,33 @@ export function claudeWatcher(): Plugin {
         })
       })
 
+      // Uma volta lenta (porta de serviço fora do ar espera 600 ms) não pode encavalar com
+      // a próxima: as duas dividem a memória de ações e uma apagaria o que a outra lê.
+      let emVolta = false
       const tick = async () => {
+        if (emVolta) return
+        emVolta = true
         try {
           const sessions = await buildSnapshot()
           const json = JSON.stringify({ type: 'SNAPSHOT', sessions })
           if (json !== lastJson) { lastJson = json; broadcast(json) }
+          // Sessão nova ou encerrada: o consumo dela entra (ou sai) já, sem esperar o índice.
+          const ids = sessions.map((s) => s.sessionId)
+          if (ids.join() !== idsVivos.join()) { idsVivos = ids; broadcast(mensagemUso()) }
         } catch (e) {
           server.config.logger.warn(`[agent-office] falha ao ler estado: ${e}`)
+        } finally {
+          emVolta = false
         }
       }
 
       tick()
       timer = setInterval(tick, POLL_MS)
-      server.httpServer?.on('close', () => { clearInterval(timer); wss?.close() })
+      const pararUso = iniciarIndiceUso(
+        () => broadcast(mensagemUso()),
+        (e) => server.config.logger.warn(`[agent-office] falha ao indexar o consumo: ${e}`),
+      )
+      server.httpServer?.on('close', () => { clearInterval(timer); pararUso(); wss?.close() })
     },
   }
 }

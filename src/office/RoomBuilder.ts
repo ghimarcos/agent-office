@@ -110,6 +110,15 @@ export class RoomBuilder {
     s.add.image(section * 4.4, WALL_H + 5, FURNITURE_KEYS.blindsLargeWhite)
       .setOrigin(0.5, 1).setScale(1.8).setDepth(0);
 
+    // Wide rooms (desks spread out to fill a wide screen) get two more wall pieces
+    // in the gaps beside the windows; a narrow room has no room for them.
+    if (section >= 180) {
+      s.add.image(section * 1.2, WALL_H - 4, FURNITURE_KEYS.bulletinBoard)
+        .setOrigin(0.5, 1).setScale(1.4).setDepth(0);
+      s.add.image(section * 3.8, WALL_H - 10, FURNITURE_KEYS.clock)
+        .setOrigin(0.5, 1).setScale(1.4).setDepth(0);
+    }
+
     // ================================================================
     // CORNER PLANTS — one plant anchored to each room corner
     // ================================================================
@@ -188,5 +197,32 @@ export class RoomBuilder {
     s.add.image(stationX, stationY + 5, FURNITURE_KEYS.coffeepotRight)
       .setOrigin(0.5, 1).setScale(1.2).setDepth(stationY + 1);
 
+  }
+
+  /** Onde o CEO senta: o meio do sofá da sala de estar (a mesma conta de placeFurniture). */
+  assentoDoSofa(roomW: number, roomH: number): { x: number; y: number } {
+    const loungeY = roomH - MARGIN - TILE * 0.5;
+    const couchY = loungeY + TILE * 0.3;
+    return { x: roomW / 2, y: couchY - 16 };
+  }
+
+  /**
+   * Quadro com o logo do projeto, pendurado no vão entre a estante (seção 1,8) e o
+   * quadro branco (seção 3,2). O quadro branco é 20 px mais largo que a estante,
+   * então o meio do vão fica 10 px antes da seção 2,5.
+   */
+  placeLogo(roomW: number, textureKey: string): Phaser.GameObjects.Container {
+    const s = this.scene;
+    const w = 54;
+    const h = 48;
+    const frame = s.add.graphics();
+    frame.fillStyle(0x2f2436, 1).fillRoundedRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4, 5);
+    frame.fillStyle(0x1d2a44, 1).fillRoundedRect(-w / 2, -h / 2, w, h, 4);
+    frame.lineStyle(1, 0x4b6196, 0.8).strokeRoundedRect(-w / 2 + 2, -h / 2 + 2, w - 4, h - 4, 3);
+    const logo = s.add.image(0, 0, textureKey);
+    // SVG sem width/height pode chegar com tamanho natural 0: aí só preenche o quadro.
+    if (logo.width > 0 && logo.height > 0) logo.setScale(Math.min((w - 8) / logo.width, (h - 8) / logo.height));
+    else logo.setDisplaySize(w - 8, h - 8);
+    return s.add.container((roomW / 5) * 2.5 - 10, WALL_H / 2, [frame, logo]).setDepth(0);
   }
 }

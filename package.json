@@ -5,11 +5,18 @@
   "description": "Escritório 2D em tempo real para o seu time de agentes do Claude Code",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
+    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "setup:assets": "node scripts/setup-assets.mjs"
+    "setup:assets": "node scripts/setup-assets.mjs",
+    "gerar:sprites": "node scripts/gerar-sprites.mjs",
+    "estagiario": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/estagiario.ps1"
   },
   "dependencies": {
     "phaser": "^3.90.0",

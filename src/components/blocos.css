@@ -1,0 +1,166 @@
+/* A faixa de sessões, o lado a lado, o bloco de cada agente e as listas de conclusões. */
+
+/* ------------------------------------------------------------ faixa de sessões */
+
+.faixa-sessoes { display: flex; flex-direction: column; gap: 10px; }
+.faixa-topo { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.faixa-topo .painel-titulo { margin: 0; }
+.faixa-acoes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; font-size: 11px; color: var(--muted); }
+.faixa-acoes .botao-link { margin-left: 0; }
+.faixa-acoes .botao-link.ativo { border-color: var(--busy); color: var(--busy); }
+.faixa-escolha { display: inline-flex; align-items: center; gap: 6px; }
+.faixa-escolha select {
+  font: inherit; font-size: 12px; padding: 3px 6px;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+}
+.sessoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 460px)); gap: 12px; }
+.sessao {
+  display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 12px 14px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--raio);
+}
+.sessao:hover { border-color: color-mix(in srgb, var(--busy) 40%, var(--line)); }
+.sessao:focus-visible { outline: 2px solid var(--busy); outline-offset: 1px; }
+.sessao.selecionada { border-color: var(--busy); box-shadow: inset 0 0 0 1px var(--busy); }
+.sessao-topo { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sessao-logo { flex: 0 0 auto; width: 28px; height: 28px; object-fit: contain; border-radius: 6px; }
+.sessao-inicial {
+  flex: 0 0 auto; width: 28px; height: 28px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--panel-2); border: 1px solid var(--line); font-weight: 700; font-size: 13px;
+}
+.sessao-nome { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.sessao-nome strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sessao-nome small { font-size: 11px; color: var(--muted); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sessao-numeros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.sessao-numeros > div { display: flex; flex-direction: column; min-width: 0; }
+.sessao-numeros dt { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+.sessao-numeros dd { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sessao-numeros dd small { font-size: 11px; font-weight: 400; color: var(--muted); }
+.sessao-numeros dd.sessao-prazo { font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.sessao-ultima { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.sessao-alvo { font-family: var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sessao-quem { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
+.sessao-ultima.vazio { font-style: italic; }
+
+/* ------------------------------------------------------------ lado a lado */
+
+.lado-a-lado { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.lado { container-type: inline-size; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.lado-topo {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 10px 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--raio);
+}
+.lado-numeros { margin-left: auto; font-size: 11px; color: var(--muted); text-align: right; }
+
+/* ------------------------------------------------------------ bloco do agente */
+
+.blocos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@container (min-width: 1180px) { .blocos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.bloco-agente {
+  display: flex; flex-direction: column; min-width: 0;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--cor-agente, var(--off));
+  border-radius: var(--raio);
+}
+.bloco-agente.ativo { animation: bloco-pulso 2.4s ease-in-out infinite; }
+@keyframes bloco-pulso {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(96, 176, 255, 0) }
+  50% { box-shadow: 0 0 0 3px rgba(96, 176, 255, .16) }
+}
+
+.ba-rotulo { margin-bottom: 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+.ba-rotulo small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+.ba-cabeca { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 12px 14px 10px; border-bottom: 1px solid var(--linha-fraca); }
+.ba-quem { display: flex; flex-direction: column; min-width: 0; }
+.ba-quem strong { font-size: 15px; }
+.ba-quem small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ba-stats { margin-left: auto; display: flex; gap: 16px; }
+.ba-stat { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.ba-stat-rotulo { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); white-space: nowrap; }
+.ba-stat-valor { font-size: 17px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+
+/* A tarefa delegada em destaque, num lavado da cor do agente. */
+.ba-tarefa {
+  margin: 0; padding: 10px 14px; font-size: 13px; line-height: 1.45; white-space: pre-wrap;
+  max-height: 7em; overflow-y: auto;
+  background: color-mix(in srgb, var(--cor-agente, var(--off)) 7%, transparent); border-bottom: 1px solid var(--linha-fraca);
+}
+.ba-tarefa .ba-rotulo { display: block; margin-bottom: 3px; }
+.ba-tarefa.vazia { color: var(--muted); font-style: italic; }
+
+.ba-agora, .ba-ultimas, .ba-conclusoes { padding: 10px 14px; border-bottom: 1px solid var(--linha-fraca); min-width: 0; }
+.ba-agora-alvo { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ba-agora-alvo .trilha { font-size: 14px; }
+.ba-agora-alvo .alvo-texto { font-size: 13px; }
+.ba-agora-meta { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.ba-parado { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 13px; min-width: 0; }
+.ba-parado-ultima { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
+
+/* Os três mostradores do agente. */
+.minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--linha-fraca); }
+@container (max-width: 560px) { .minis { grid-template-columns: minmax(0, 1fr); } }
+.mini {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+}
+.mini-rotulo { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+.mini-rotulo small { text-transform: none; letter-spacing: 0; }
+.mini-valor { font-size: 18px; font-weight: 600; line-height: 1.2; }
+.mini-valor small { font-size: 11px; font-weight: 400; color: var(--muted); }
+.mini-detalhe { font-size: 10.5px; line-height: 1.35; color: var(--muted); }
+.mini-spark { width: 100%; }
+.mini-spark svg { display: block; overflow: visible; }
+.mini-spark .traco { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.mini-spark .ponto-fim { stroke: var(--panel-2); stroke-width: 2; }
+.segmentos { display: flex; gap: 2px; height: 12px; border-radius: 3px; overflow: hidden; }
+.segmentos i { display: block; min-width: 2px; }
+.segmentos .segmento-vazio { flex: 1; background: var(--line); }
+.mini-legenda { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 10.5px; color: var(--muted); }
+.mini-legenda li { display: inline-flex; align-items: center; gap: 4px; }
+.mini-legenda b { color: var(--text); font-variant-numeric: tabular-nums; }
+.mini-deptos { display: flex; flex-direction: column; gap: 3px; }
+.mini-depto { display: grid; grid-template-columns: minmax(0, 84px) minmax(0, 1fr) 36px; align-items: center; gap: 6px; font-size: 11px; }
+.mini-depto-nome { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-depto-trilho { height: 8px; }
+.mini-depto-trilho i { display: block; height: 100%; min-width: 2px; border-radius: 0 3px 3px 0; }
+.mini-depto-valor { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.ba-lista-conclusoes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.ba-lista-conclusoes li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.ba-lista-conclusoes time { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ba-lista-conclusoes strong { font-weight: 600; }
+.ba-lista-conclusoes strong::before { content: '✓ '; color: var(--ok); }
+.ba-lista-conclusoes li.final strong { color: var(--final); }
+
+.ba-expandido { display: flex; flex-direction: column; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--linha-fraca); }
+.ba-expandido .bloco { background: var(--panel-2); }
+.ba-expandido .marca-anel { fill: var(--panel-2); }
+
+.ba-rodape { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: auto; padding: 9px 14px; font-size: 11px; color: var(--muted); }
+.ba-rodape .botao-link { margin-left: 0; }
+.ba-rodape .botao-link:last-child { margin-left: auto; }
+
+/* ------------------------------------------------------------ conclusões da página */
+
+.lista-conclusoes { list-style: none; margin: 0; padding: 0; }
+.lista-conclusoes li {
+  display: grid; grid-template-columns: 78px 18px 92px minmax(0, 1fr); align-items: center; gap: 10px;
+  padding: 6px 0; font-size: 12.5px; border-top: 1px solid var(--linha-fraca);
+}
+.lista-conclusoes li:first-child { border-top: none; }
+.lista-conclusoes time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.lc-quem { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-texto { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-texto strong::before { content: '✓ '; color: var(--ok); }
+.lista-conclusoes li.final .lc-texto strong { color: var(--final); }
+
+/* ------------------------------------------------------------ check de outra sessão */
+
+.conclusao-projeto { font-size: 14px; color: var(--muted); }
+
+/* ------------------------------------------------------------ movimento */
+
+@media (prefers-reduced-motion: reduce) {
+  .bloco-agente.ativo { animation: none; }
+}
